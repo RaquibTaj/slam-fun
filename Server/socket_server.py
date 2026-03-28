@@ -10,7 +10,7 @@ from inputs import get_gamepad
 # Configuration
 HOST = '0.0.0.0'
 PORT = 65432
-SCREENSHOT_BUTTON = "BTN_RT"
+SCREENSHOT_BUTTON = "BTN_TR"  # Xbox right bumper (shoulder button)
 DEBOUNCE_DELAY = 0.1
 BUFFER_SIZE = 4096
 OLLAMA_MODEL = 'gemma3:4b'
