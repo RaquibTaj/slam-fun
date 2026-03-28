@@ -14,8 +14,9 @@ SCREENSHOT_BUTTON = "BTN_TR"  # Xbox right bumper (shoulder button)
 DEBOUNCE_DELAY = 0.1
 BUFFER_SIZE = 4096
 OLLAMA_MODEL = 'gemma3:4b'
-SCREENSHOT_PATH = "current_frame.jpg"
+SCREENSHOT_PATH = f"images/current_frame{time.time()}.jpg"
 WINDOW_NAME = 'Pi Stream'
+PROMPT = "What do you see in this image?, Describe briefly. Not more than 2 sentences."
 
 # Global state
 screenshot_trigger = False
@@ -117,7 +118,7 @@ def save_and_analyze_frame(frame, output_path=SCREENSHOT_PATH):
             model=OLLAMA_MODEL,
             messages=[{
                 'role': 'user',
-                'content': 'What is happening?',
+                'content': PROMPT,
                 'images': [output_path]
             }]
         )
