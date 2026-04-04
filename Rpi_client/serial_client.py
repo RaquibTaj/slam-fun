@@ -1,103 +1,56 @@
-import argparse
-import socket
-import struct
-import sys
-import time
+import asyncio
+import websockets
 import cv2
+import json
+import serial
+import time
 
-HOST = '127.0.0.1'
-PORT = 65432
-RECONNECT_DELAY = 5
-ENCODE_QUALITY = [int(cv2.IMWRITE_JPEG_QUALITY), 80]
+# from gpiozero import AngularServo  # Uncomment when ready for real motors
 
+# CONFIG
+SERVER_IP = "192.168.2.60"  # CHANGE THIS to your PC's IP
+SERVER_PORT = 8765
+SERIAL_PORT = '/dev/ttyACM0' # Check this: might be /dev/ttyUSB0
+BAUD_RATE = 9600
 
-def connect_to_server(host: str, port: int) -> socket.socket:
-    """Connect to the socket server."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.settimeout(10)
-    sock.connect((host, port))
-    print(f"INFO: Connected to server at {host}:{port}")
-    return sock
+# Setup Serial
+try:
+    ser = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=1)
+    ser.flush()
+    print(f"Serial connected on {SERIAL_PORT}")
+except Exception as e:
+    print(f"Serial Error: {e}")
+    ser = None
 
+async def pi_client():
+    uri = f"ws://{SERVER_IP}:{SERVER_PORT}"
+    cap = cv2.VideoCapture(0)
+    cap.set(3, 320)
+    cap.set(4, 240)
 
-def open_video_source(source):
-    """Open the video source for capture."""
-    capture = cv2.VideoCapture(source)
-    if not capture.isOpened():
-        raise RuntimeError(f"Failed to open video source: {source}")
-    return capture
+    print(f"Connecting to {uri}...")
+    async with websockets.connect(uri) as websocket:
+        print("Connected!")
+        
+        while True:
+            # 1. SEND VIDEO
+            ret, frame = cap.read()
+            if ret:
+                _, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 50])
+                await websocket.send(buffer.tobytes())
 
+            # 2. RECEIVE COMMAND
+            response = await websocket.recv()
+            data = json.loads(response)
+            motor_cmd = data.get("cmd", "X")
 
-def encode_frame(frame) -> bytes:
-    """Encode a frame as JPEG bytes."""
-    success, encoded = cv2.imencode('.jpg', frame, ENCODE_QUALITY)
-    if not success:
-        raise RuntimeError("Failed to encode frame")
-    return encoded.tobytes()
+            # 3. WRITE TO ARDUINO
+            if ser and ser.is_open:
+                # Encode string to bytes (e.g., 'W' -> b'W')
+                ser.write(motor_cmd.encode('utf-8'))
+                # print(f"Sent to Arduino: {motor_cmd}") 
 
+    cap.release()
 
-def send_frame(sock: socket.socket, frame_bytes: bytes) -> None:
-    """Send a single encoded frame over the socket."""
-    size = struct.pack('Q', len(frame_bytes))
-    sock.sendall(size + frame_bytes)
-
-
-def create_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description='Pi socket client for sending frames to the server')
-    parser.add_argument('--host', default=HOST, help='Server host to connect to')
-    parser.add_argument('--port', type=int, default=PORT, help='Server port to connect to')
-    parser.add_argument('--source', default=0, help='Video source index or image file path')
-    parser.add_argument('--fps', type=float, default=10.0, help='Frame send rate in frames per second')
-    return parser
-
-
-def parse_source(source_value):
-    try:
-        return int(source_value)
-    except ValueError:
-        return source_value
-
-
-def run_client(host: str, port: int, source, fps: float):
-    """Connect to the server and stream frames until stopped."""
-    while True:
-        sock = None
-        capture = None
-
-        try:
-            sock = connect_to_server(host, port)
-            capture = open_video_source(source)
-            interval = 1.0 / max(fps, 1.0)
-
-            while True:
-                ret, frame = capture.read()
-                if not ret:
-                    raise RuntimeError('Failed to read frame from video source')
-
-                frame_bytes = encode_frame(frame)
-                send_frame(sock, frame_bytes)
-                time.sleep(interval)
-
-        except KeyboardInterrupt:
-            print('\nINFO: Interrupted by user')
-            break
-        except Exception as exc:
-            print(f"ERROR: {exc}")
-            print(f"INFO: Reconnecting in {RECONNECT_DELAY} seconds...")
-            time.sleep(RECONNECT_DELAY)
-        finally:
-            if capture is not None:
-                capture.release()
-            if sock is not None:
-                sock.close()
-
-
-def main():
-    parser = create_arg_parser()
-    args = parser.parse_args()
-    source = parse_source(args.source)
-    run_client(args.host, args.port, source, args.fps)
-
-
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    asyncio.run(pi_client())
